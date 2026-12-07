@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowLeft,
   CheckSquare,
@@ -21,6 +21,7 @@ import {
   createNewTrip,
   deleteChecklistItemFromTrip,
   deleteExpenseFromTrip,
+  hasPendingMutations,
   joinTripWithCode,
   loadAllTrips,
   removeTrip,
@@ -29,6 +30,7 @@ import {
   saveFullTripBundle,
   saveStopsForTrip,
   setTripStatus,
+  subscribeToTripChanges,
   updateMemberInTrip,
 } from './services/tripRepository';
 import {
@@ -55,6 +57,29 @@ export default function App() {
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
   const [initialJoinCode, setInitialJoinCode] = useState('');
 
+  const isSilentFetchingRef = useRef(false);
+  const lastSnapshotRef = useRef<string>('');
+
+  const applyTripsIfChanged = useCallback((loaded: TripBundle[]) => {
+    const serialized = JSON.stringify(loaded);
+    if (serialized === lastSnapshotRef.current) return;
+    lastSnapshotRef.current = serialized;
+    setTrips(loaded);
+  }, []);
+
+  const silentRefetch = useCallback(async () => {
+    if (isSilentFetchingRef.current || hasPendingMutations()) return;
+    isSilentFetchingRef.current = true;
+    try {
+      const loaded = await loadAllTrips();
+      if (!hasPendingMutations()) {
+        applyTripsIfChanged(loaded);
+      }
+    } finally {
+      isSilentFetchingRef.current = false;
+    }
+  }, [applyTripsIfChanged]);
+
   useEffect(() => {
     let mounted = true;
     const params = new URLSearchParams(window.location.search);
@@ -65,7 +90,7 @@ export default function App() {
 
     loadAllTrips().then((loaded) => {
       if (!mounted) return;
-      setTrips(loaded);
+      applyTripsIfChanged(loaded);
       if (joinParam) {
         const matched = loaded.find(
           (b) => b.trip.join_code.toUpperCase() === joinParam.toUpperCase(),
@@ -76,10 +101,33 @@ export default function App() {
       }
       setLoading(false);
     });
+
+    const unsubscribeRealtime = subscribeToTripChanges(() => {
+      void silentRefetch();
+    });
+
+    const pollInterval = window.setInterval(() => {
+      void silentRefetch();
+    }, 3000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void silentRefetch();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       mounted = false;
+      unsubscribeRealtime();
+      window.clearInterval(pollInterval);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [applyTripsIfChanged, silentRefetch]);
+
+  useEffect(() => {
+    lastSnapshotRef.current = JSON.stringify(trips);
+  }, [trips]);
 
   const activeBundle = useMemo(
     () => trips.find((t) => t.trip.id === activeTripId) ?? null,
