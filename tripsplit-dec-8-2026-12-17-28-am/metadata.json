@@ -1,0 +1,6 @@
+{
+  "name": "TripSplit",
+  "description": "Collaborative multi-stop trip planner, smart group expense splitter, and instant settlement ledger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
